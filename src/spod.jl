@@ -1,16 +1,10 @@
 """
-    SPODProblem(weights::AbstractVector{<:Real})
+    SPODProblem(weights)
 
-Define the weighted velocity inner product `⟨u,v⟩ = uᴴWv`, repeated across
-velocity components, from user-supplied non-negative quadrature `weights`
-(with at least one positive entry) on a 1D wall-normal or radial grid.
-
-Examples:
-- Channel flow on `Ny` Chebyshev–Lobatto points: `SPODProblem(chebws(Ny) ./ 2)`
-  approximates `(1/2)∫₋₁¹ u(y)ᴴv(y) dy`.
-- Pipe flow on a radial grid: `SPODProblem(ws)` with `∫₀¹ f(r) r dr` weights
-  approximates `∫₀¹ u(r)ᴴv(r) r dr`.
-- Single-point scalar series (e.g. pipe centreline): `SPODProblem([1.0])`.
+Define the weighted velocity inner product `⟨u,v⟩ = uᴴWv` on `N = length(weights)`
+grid points, repeated across velocity components. `weights` are non-negative
+quadrature weights (with at least one positive entry). Input profiles are
+nodal values.
 """
 struct SPODProblem
     # Scalar-profile quadrature weights; repeated across components during analysis.
@@ -26,15 +20,13 @@ struct SPODProblem
 end
 
 raw"""
-    analyse(problem::SPODProblem, velocity, dt; nperseg, noverlap=nperseg÷2,
+    analyse(problem, velocity, dt; nperseg, noverlap=nperseg÷2,
             nmodes=nothing, compute_modes=true, demean=true, window=nothing,
             frequency_callback=nothing)
 
 Compute Welch SPOD of one spatial Fourier pair from uniformly sampled nodal
 velocities of shape `(N, nc, Nt)` with `N = length(problem.weights)` and
-`nc >= 1` (e.g. `(N, 3, Nt)` for three components, `(N, 1, Nt)` for a single
-component, or `(1, 1, Nt)` for a single-point scalar series). Real or complex
-input is accepted and preserved.
+`nc >= 1`. Real or complex input is accepted and preserved.
 
 # Mathematical definition
 
@@ -65,12 +57,11 @@ S_k = c Q_k Q_k^H,\qquad X_k=\sqrt{c}\,W^{1/2}Q_k.
 ```
 
 The thin SVD ``X_k=U_kΣ_kV_k^H`` gives energies ``λ_j=Σ_{jj}^2`` and velocity
-modes ``ψ_j=W^{-1/2}U_{k,j}`` (zero-weight nodes are reconstructed via the right
-singular vectors ``(\sqrt{c}/Σ_{jj}) Q_k V_{k,j}`` whenever ``Σ_{jj} > 0``).
-Hence ``S_kWψ_j=λ_jψ_j`` and ``ψ_i^HWψ_j=δ_{ij}``. Energies are two-sided
-densities **per unit angular frequency**, without an additional kinetic-energy
-factor ``1/2`` or Fourier conjugacy multiplicity. With ``Δω=2π/(LΔt)``,
-Parseval's identity gives
+modes ``ψ_j=W^{-1/2}U_{k,j}`` (zero-weight nodes use right singular vectors
+when ``Σ_{jj} > 0``). Hence ``S_kWψ_j=λ_jψ_j`` and ``ψ_i^HWψ_j=δ_{ij}``.
+Energies are two-sided densities **per unit angular frequency**, without an
+additional kinetic-energy factor ``1/2`` or Fourier conjugacy multiplicity.
+With ``Δω=2π/(LΔt)``, Parseval's identity gives
 
 ```math
 \sum_{k,j}λ_j(ω_k)Δω =
