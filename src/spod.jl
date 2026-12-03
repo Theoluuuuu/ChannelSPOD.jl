@@ -1,14 +1,30 @@
 """
-    SPODProblem(Ny)
+    SPODProblem(Ny::Integer)
+    SPODProblem(weights::AbstractVector{<:Real})
 
-Define the velocity inner product on `Ny` Chebyshev–Lobatto points ordered
-from +1 to -1. Clenshaw–Curtis weights approximate the wall-normal average
-`⟨u,v⟩ = (1/2)∫₋₁¹ u(y)ᴴv(y) dy`, summed over three velocity components.
-The input profiles are nodal values, not Chebyshev coefficients.
+Define the weighted velocity inner product `⟨u,v⟩ = uᴴWv`, repeated across
+velocity components, for nodal profiles on a 1D wall-normal or radial grid.
+
+- `SPODProblem(Ny)` uses Clenshaw–Curtis weights `chebws(Ny) ./ 2` on `Ny`
+  Chebyshev–Lobatto points from +1 to -1, approximating
+  `(1/2)∫₋₁¹ u(y)ᴴv(y) dy`.
+- `SPODProblem(weights)` accepts user-supplied non-negative quadrature weights
+  (with at least one positive entry), e.g. `∫₀¹ f(r) r dr` weights for pipe
+  flow or `[1.0]` for a single-point scalar series.
+
+`PipeSPODProblem` is an alias for `SPODProblem`.
 """
 struct SPODProblem
-    # Scalar-profile quadrature weights; repeated for u, v and w during analysis.
+    # Scalar-profile quadrature weights; repeated across components during analysis.
     weights::Vector{Float64}
+
+    function SPODProblem(weights::AbstractVector{<:Real})
+        !isempty(weights) || throw(ArgumentError("weights must be non-empty"))
+        all(w -> isfinite(w) && w >= 0, weights) ||
+            throw(ArgumentError("weights must be finite and non-negative"))
+        any(>(0), weights) || throw(ArgumentError("at least one weight must be positive"))
+        return new(Float64.(weights))
+    end
 
     function SPODProblem(Ny::Integer)
         Ny >= 2 || throw(ArgumentError("at least two wall-normal points are required"))
@@ -16,17 +32,22 @@ struct SPODProblem
     end
 end
 
+const PipeSPODProblem = SPODProblem
+
 raw"""
-    analyse(problem, velocity, dt; nperseg, noverlap=nperseg÷2,
+    analyse(problem::SPODProblem, velocity, dt; nperseg, noverlap=nperseg÷2,
             nmodes=nothing, compute_modes=true, demean=true, window=nothing,
             frequency_callback=nothing)
 
 Compute Welch SPOD of one spatial Fourier pair from uniformly sampled nodal
-velocities of shape `(Ny, 3, Nt)`. Real or complex input is accepted and preserved.
+velocities of shape `(N, nc, Nt)` with `N = length(problem.weights)` and
+`nc >= 1` (e.g. `(N, 3, Nt)` for three components, `(N, 1, Nt)` for a single
+component, or `(1, 1, Nt)` for a single-point scalar series). Real or complex
+input is accepted and preserved.
 
 # Mathematical definition
 
-Let ``q_n ∈ ℂ^{3N_y}`` contain the three velocity profiles at time ``nΔt``.
+Let ``q_n ∈ ℂ^{N_c N}`` stack the ``N_c`` velocity profiles at time ``nΔt``.
 For `demean=true`, subtract the full-record mean ``μ = N_t^{-1}∑_n q_n``;
 otherwise use ``μ=0``. This is not separate mean subtraction within each block.
 
@@ -43,7 +64,7 @@ Thus a signal ``e^{-iωt}`` appears at positive ``ω``. Frequencies are returned
 in increasing signed order, with the even-length Nyquist bin on the negative
 side. The default window is periodic Hann, ``w_n=(1-\cos(2πn/L))/2``.
 
-Let ``W`` be the diagonal wall-normal quadrature matrix, repeated for the three
+Let ``W`` be the diagonal quadrature matrix, repeated across the ``N_c``
 components, and ``Q_k`` collect the ``B`` Fourier realisations as columns.
 The cross-spectral density estimate and its weighted factor are
 
@@ -53,10 +74,12 @@ S_k = c Q_k Q_k^H,\qquad X_k=\sqrt{c}\,W^{1/2}Q_k.
 ```
 
 The thin SVD ``X_k=U_kΣ_kV_k^H`` gives energies ``λ_j=Σ_{jj}^2`` and velocity
-modes ``ψ_j=W^{-1/2}U_{k,j}``. Hence ``S_kWψ_j=λ_jψ_j`` and
-``ψ_i^HWψ_j=δ_{ij}``. Energies are two-sided densities **per unit angular
-frequency**, without an additional kinetic-energy factor ``1/2`` or Fourier
-conjugacy multiplicity. With ``Δω=2π/(LΔt)``, Parseval's identity gives
+modes ``ψ_j=W^{-1/2}U_{k,j}`` (zero-weight nodes are reconstructed via the right
+singular vectors ``(\sqrt{c}/Σ_{jj}) Q_k V_{k,j}`` whenever ``Σ_{jj} > 0``).
+Hence ``S_kWψ_j=λ_jψ_j`` and ``ψ_i^HWψ_j=δ_{ij}``. Energies are two-sided
+densities **per unit angular frequency**, without an additional kinetic-energy
+factor ``1/2`` or Fourier conjugacy multiplicity. With ``Δω=2π/(LΔt)``,
+Parseval's identity gives
 
 ```math
 \sum_{k,j}λ_j(ω_k)Δω =
@@ -66,7 +89,7 @@ conjugacy multiplicity. With ``Δω=2π/(LΔt)``, Parseval's identity gives
 
 This is a window-weighted block average, not necessarily the unweighted
 full-record variance. At each frequency the fraction captured by ``r`` modes
-is ``\sum_{j=1}^r λ_j / \sum_{j=1}^{R} λ_j``, where ``R=min(3N_y,B)``.
+is ``\sum_{j=1}^r λ_j / \sum_{j=1}^{R} λ_j``, where ``R=min(N_c N,B)``.
 It is undefined at zero total energy. Implicit eigenvalues beyond ``R`` are zero.
 
 An optional `frequency_callback(omega, X)` is called for each frequency before
@@ -78,34 +101,24 @@ projection onto another weighted-orthonormal basis without forming SPOD modes.
 
 Return `(omega, energies, modes, nblocks)`:
 - `omega`: `nperseg` signed angular frequencies.
-- `energies`: `(min(3Ny, nblocks), nperseg)`, always including every eigenvalue
+- `energies`: `(min(nc*N, nblocks), nperseg)`, always including every eigenvalue
   supported by the sample rank, independently of `nmodes`.
-- `modes`: `(Ny, 3, nr, nperseg)`, where `nr=nmodes` or at most three by default.
+- `modes`: `(N, nc, nr, nperseg)`, where `nr=nmodes` or at most three by default.
   `compute_modes=false` returns `nothing` and ignores `nmodes`.
 - `nblocks`: number of complete Welch blocks (overlap does not make them independent).
 
-An explicit mode count must lie in `1:min(3Ny, nblocks)`. Modes at zero energy
+An explicit mode count must lie in `1:min(nc*N, nblocks)`. Modes at zero energy
 are arbitrary, and repeated eigenvalues determine a subspace, not unique modes.
 """
 function analyse(problem::SPODProblem, velocity::AbstractArray{<:Number,3}, dt::Real;
                  nperseg::Integer, noverlap::Integer=nperseg÷2,
                  nmodes::Union{Nothing,Integer}=nothing, compute_modes::Bool=true,
                  demean::Bool=true, window=nothing, frequency_callback=nothing)
-    Ny, nc, _ = size(velocity)
-    Ny == length(problem.weights) && nc == 3 ||
-        throw(DimensionMismatch("velocity must have shape (Ny, 3, Nt)"))
-    return _analyse(problem.weights, velocity, dt;
-                    nperseg, noverlap, nmodes, compute_modes, demean, window, frequency_callback)
-end
 
-# Shared Welch-SVD core used by both `SPODProblem` and `PipeSPODProblem`.
-function _analyse(weights::Vector{Float64}, velocity::AbstractArray{<:Number,3}, dt::Real;
-                  nperseg::Integer, noverlap::Integer=nperseg÷2,
-                  nmodes::Union{Nothing,Integer}=nothing, compute_modes::Bool=true,
-                  demean::Bool=true, window=nothing, frequency_callback=nothing)
-
-    # Validate sample spacing and Welch settings before allocating work.
+    # Validate shape, sample spacing and Welch settings before allocating work.
     N, nc, Nt = size(velocity)
+    N == length(problem.weights) && nc >= 1 ||
+        throw(DimensionMismatch("velocity must have shape (N, nc, Nt) with N = $(length(problem.weights)) and nc ≥ 1"))
     isfinite(dt) && dt > 0 || throw(ArgumentError("dt must be finite and positive"))
     2 <= nperseg <= Nt || throw(ArgumentError("require 2 ≤ nperseg ≤ Nt"))
     0 <= noverlap < nperseg || throw(ArgumentError("invalid overlap"))
@@ -149,7 +162,7 @@ function _analyse(weights::Vector{Float64}, velocity::AbstractArray{<:Number,3},
     bins = [j <= (nperseg-1)÷2 ? j : j-nperseg for j in 0:nperseg-1]
     order = sortperm(bins)
     omega = (2π/(nperseg*dt)) .* bins[order]
-    rootweights = sqrt.(repeat(weights, nc))
+    rootweights = sqrt.(repeat(problem.weights, nc))
     pos_idx = findall(>(0), rootweights)
     zero_idx = findall(iszero, rootweights)
     scale = sqrt(dt/(2π*sum(abs2, win)*nblocks))

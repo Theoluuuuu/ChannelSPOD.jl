@@ -147,13 +147,14 @@ when analysing large archives.
 
 ## Pipe flow
 
-`PipeSPODProblem(ws)` and its `analyse` method (`src/pipe_spod.jl`) apply the
-same Welch estimator to pipe flow with user-supplied quadrature weights:
+`SPODProblem(ws)` directly accepts user-supplied quadrature weights (with
+`PipeSPODProblem` exported as an alias for `SPODProblem`), applying the same
+Welch estimator and `analyse` method (`src/spod.jl`) to pipe flow:
 
 ```julia
 import ChannelSPOD
 
-problem = ChannelSPOD.PipeSPODProblem(ws)
+problem = ChannelSPOD.SPODProblem(ws)
 result = ChannelSPOD.analyse(problem, velocity_history, dt; nperseg=256)
 ```
 

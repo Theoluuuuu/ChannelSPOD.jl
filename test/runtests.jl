@@ -33,7 +33,9 @@ using Test, LinearAlgebra, Random, ChannelSPOD
     @test length(odd.omega)==31 && issorted(odd.omega)
     @test_throws ArgumentError analyse(p,data,0;nperseg=L)
     @test_throws ArgumentError analyse(p,data,dt;nperseg=L,noverlap=L)
-    @test_throws DimensionMismatch analyse(p,data[:,1:2,:],dt;nperseg=L)
+    @test_throws DimensionMismatch analyse(p,data[1:end-1,:,:],dt;nperseg=L)
+    @test_throws DimensionMismatch analyse(p,data[:,1:0,:],dt;nperseg=L)
+    @test PipeSPODProblem === SPODProblem
 end
 
 @testset "Full energy spectrum without mode storage" begin
