@@ -147,35 +147,33 @@ when analysing large archives.
 
 ## Pipe flow
 
-`PipeSPODProblem(ws)` and its `analyse` method (`src/pipe_spod.jl`) write out
-the same Welch estimator for the radial grid and the pipe inner product:
+`PipeSPODProblem(ws)` and its `analyse` method (`src/pipe_spod.jl`) apply the
+same Welch estimator to pipe flow with user-supplied quadrature weights:
 
 ```julia
 import ChannelSPOD
 
-problem = ChannelSPOD.PipeSPODProblem(ws)   # weights of ∫ f r dr on the radial grid of the data
+problem = ChannelSPOD.PipeSPODProblem(ws)
 result = ChannelSPOD.analyse(problem, velocity_history, dt; nperseg=256)
 ```
 
-`velocity_history` has shape `(Nr, nc, Nt)` for any `nc >= 1` (for full pipe
-flow, `nc = 3` with `(u_r, u_θ, u_z)` of one `(k_θ, k_z)` pair), `(Nr, Nt)` for
-a single component (returning `modes` of shape `(Nr, nr, nperseg)`), or `(Nt,)`
-for a single-point scalar series (`PipeSPODProblem([1.0])`, returning `modes` of
-shape `(nr, nperseg)`). `ws` are non-negative quadrature weights with at least
-one positive entry (openpipeflow's `intrdr` on the DNS grid; zero-weight axis
-nodes are also supported via the snapshot reconstruction formula), so
+For full pipe flow, `ws` holds the weights of `∫₀¹ f(r) r dr` on the radial
+grid and `velocity_history` has shape `(Nr, 3, Nt)` with components
+`(u_r, u_θ, u_z)` for one `(k_θ, k_z)` pair, giving
 
 $$
 \|u\|_W^2=\int_0^1\left(|u_r|^2+|u_\theta|^2+|u_z|^2\right)r\,dr\approx u^*Wu,
 \qquad W=\mathrm{diag}(w_s,\dots,w_s),
 $$
 
-without the factor 2 of an area average. This is the norm of the pipe
-resolvent response modes, so a basis `Psi` from them, given on the same grid,
-can be projected through `frequency_callback` as above. The convention is
-`exp(im*(k_θ*θ + α*k_z*z - ω*t))`, so `omega` is the report's `ω_k`;
-Resolvent.jl's `PipeResolvent` takes `exp(+im*Ω*t)` with `Ω = -ω`.
-Interpolation between radial grids is outside this package.
+without the factor 2 of an area average. More generally, `ws` may contain any
+non-negative weights (at least one positive, including single-point or
+zero-weight axis nodes), and `velocity_history` may have shape `(Nr, nc, Nt)`
+for any `nc >= 1`, `(Nr, Nt)` for a single component, or `(Nt,)` when `Nr == 1`.
+Returned `modes` drop the absent spatial or component axes accordingly.
+
+The Fourier convention is `exp(im*(k_θ*θ + α*k_z*z - ω*t))`. Interpolation
+between radial grids is outside this package.
 
 ## Verification
 

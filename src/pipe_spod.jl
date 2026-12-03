@@ -1,29 +1,10 @@
-# Definition of the pipe-flow SPOD, in the structure of the channel `SPODProblem`
-# and `analyse`: the same Welch estimator, written out for the radial grid and
-# the inner product of the pipe.
-#
-# Velocities stack (u_r, u_θ, u_z) on the radial grid of the data, such as that of
-# the DNS, with the weights of ∫ f r dr on it. The inner product is
-#
-#     ⟨u, v⟩ = ∫₀¹ (u_r* v_r + u_θ* v_θ + u_z* v_z) r dr ≈ uᴴ W v,
-#
-# without the factor 2 of an area average, so that SPOD modes are orthonormal
-# in the norm of the pipe resolvent response modes (9-month report, Section
-# 3.3.3) and can be projected onto them through `frequency_callback`.
-#
-# Sign convention: that of the report, a mode exp(i(k_θθ + αk_z z - ω_k t)), so
-# a signal exp(-iω_k t) peaks at the positive returned `omega` = ω_k. Resolvent.jl's
-# `PipeResolvent` takes exp(+iΩt), so its Ω is -omega.
-
 """
     PipeSPODProblem(weights)
 
-Define a weighted inner product `⟨u,v⟩ = uᴴ W v` over `Nr = length(weights)`
-spatial points, repeated across all velocity components supplied to `analyse`.
-For full-pipe radial profiles `(u_r, u_θ, u_z)`, `weights` are the weights of
-`∫₀¹ f r dr` on the radial grid (such as openpipeflow's `intrdr`); a single
-point (e.g. `PipeSPODProblem([1.0])` on the centreline) and zero-weight boundary
-or axis nodes (`w >= 0`, with at least one positive weight) are also accepted.
+Define a weighted velocity inner product `⟨u,v⟩ = uᴴWu` on `Nr = length(weights)`
+radial points, repeated across components. For pipe flow, `weights` are the
+non-negative quadrature weights of `∫₀¹ f(r) r dr` (with at least one positive
+entry). The input profiles are nodal values.
 """
 struct PipeSPODProblem
     # Scalar-profile quadrature weights; repeated across components during analysis.
@@ -38,74 +19,21 @@ struct PipeSPODProblem
     end
 end
 
-raw"""
+"""
     analyse(problem::PipeSPODProblem, velocity, dt; nperseg, noverlap=nperseg÷2,
             nmodes=nothing, compute_modes=true, demean=true, window=nothing,
             frequency_callback=nothing)
 
-Compute Welch SPOD from uniformly sampled data in one of three layouts:
-- `(Nr, nc, Nt)` with `Nr == length(problem.weights)` and any `nc ≥ 1`
-  (e.g. `nc = 3` for ``(u_r, u_θ, u_z)``, `nc = 1` for a single component);
-- `(Nr, Nt)` for a single component (`nc = 1`), returning `modes` of shape `(Nr, nr, nperseg)`;
-- `(Nt,)` for a single-point scalar series (`Nr = 1`), returning `modes` of shape `(nr, nperseg)`.
+Compute Welch SPOD using the same estimator and conventions as `SPODProblem`,
+weighted by `problem.weights`.
 
-Real or complex input is accepted and preserved.
+Accepts `(Nr, nc, Nt)` for any `nc >= 1`, `(Nr, Nt)` for a single component,
+or `(Nt,)` when `Nr == 1`. Zero-weight nodes are reconstructed via the right
+singular vectors whenever `Σ > 0`.
 
-# Mathematical definition
-
-Let ``q_n ∈ ℂ^{n_c N_r}`` stack the ``n_c`` component profiles at time ``nΔt``.
-For `demean=true`, subtract the full-record mean ``μ = N_t^{-1}∑_n q_n``, which
-at ``(k_θ, k_z) = (0, 0)`` removes the mean profile; otherwise use ``μ=0``.
-
-Split the record into ``B`` overlapping blocks of length ``L = nperseg`` and
-stride ``L-noverlap``, discarding an incomplete final block. For block start
-``s_b`` and real window ``w_n``, define the unnormalised Fourier realisation
-
-```math
-\hat q_b(ω_k) = \sum_{n=0}^{L-1} w_n (q_{s_b+n}-μ) e^{+2πikn/L},
-\qquad ω_k = \frac{2πk}{LΔt},
-```
-
-so a mode ``e^{i(k_θθ + αk_z z - ω t)}`` appears at positive ``ω``. Frequencies
-are returned in increasing signed order, with the even-length Nyquist bin on
-the negative side. The default window is periodic Hann.
-
-Let ``W`` be the diagonal matrix of `problem.weights` repeated ``n_c`` times,
-and ``Q_k`` collect the ``B`` Fourier realisations as columns. The cross-spectral
-density estimate and its weighted factor are
-
-```math
-c = \frac{Δt}{2πB\sum_n w_n^2},\qquad
-S_k = c Q_k Q_k^H,\qquad X_k=\sqrt{c}\,W^{1/2}Q_k.
-```
-
-The thin SVD ``X_k=U_kΣ_kV_k^H`` gives energies ``λ_j=Σ_{jj}^2`` and modes
-``ψ_j=W^{-1/2}U_{k,j}`` on positive-weight nodes (and ``ψ_j=(\sqrt{c}/Σ_{jj})Q_k V_{k,j}``
-on any zero-weight node when ``Σ_{jj}>0``), so ``S_kWψ_j=λ_jψ_j`` and
-``ψ_i^HWψ_j=δ_{ij}``. Energies are two-sided densities per unit angular frequency,
-and with ``Δω=2π/(LΔt)``
-
-```math
-\sum_{k,j}λ_j(ω_k)Δω =
-\frac{\sum_{b,n} w_n^2 (q_{s_b+n}-μ)^H W (q_{s_b+n}-μ)}
-     {B\sum_n w_n^2}.
-```
-
-An optional `frequency_callback(omega, X)` is called for each frequency before
-factorisation, with the weighted matrix ``X_k``. Treat it as read-only and do
-not retain it. For response modes `Psi` with `Psi' * W * Psi = I`, the rows of
-`(sqrt.(diag(W)) .* Psi)' * X` are their projected realisations.
-
-# Return values
-
-Return `(omega, energies, modes, nblocks)`:
-- `omega`: `nperseg` signed angular frequencies ``ω_k``.
-- `energies`: `(min(nc*Nr, nblocks), nperseg)`, every eigenvalue supported by
-  the sample rank, independently of `nmodes`.
-- `modes`: `(Nr, nc, nr, nperseg)` for 3D input, `(Nr, nr, nperseg)` for 2D
-  input, or `(nr, nperseg)` for 1D input, where `nr=nmodes` or at most three by
-  default. `compute_modes=false` returns `nothing` and ignores `nmodes`.
-- `nblocks`: number of complete Welch blocks.
+Returns `(omega, energies, modes, nblocks)` with `energies` of shape
+`(min(nc*Nr, nblocks), nperseg)` and `modes` of shape `(Nr, nc, nr, nperseg)`,
+`(Nr, nr, nperseg)` or `(nr, nperseg)` (or `nothing` when `compute_modes=false`).
 """
 function analyse(problem::PipeSPODProblem, velocity::AbstractArray{<:Number,3}, dt::Real;
                  nperseg::Integer, noverlap::Integer=nperseg÷2,
@@ -131,8 +59,7 @@ function analyse(problem::PipeSPODProblem, velocity::AbstractArray{<:Number,3}, 
     nr = !compute_modes || isnothing(nmodes) ? min(3, rankmax) : nmodes
     1 <= nr <= rankmax || throw(ArgumentError("nmodes must lie in 1:min(nc*Nr, nblocks)"))
 
-    # View the input as stacked component rows and temporal columns, without copying it.
-    # Demeaning is fused with windowing below; only the mean profile is stored.
+    # View the input as spatial rows and temporal columns, without copying it.
     data = reshape(velocity, ndof, Nt)
     meanprofile = zeros(ComplexF64, ndof)
     if demean
@@ -143,7 +70,6 @@ function analyse(problem::PipeSPODProblem, velocity::AbstractArray{<:Number,3}, 
     end
 
     # Reuse one contiguous block and one in-place FFT plan for all realisations.
-    # The full transform ensemble is retained, O(nc*Nr * L * B).
     block = Matrix{ComplexF64}(undef, ndof, nperseg)
     plan = plan_bfft!(block, 2; flags=FFTW.ESTIMATE)
     spectra = Array{ComplexF64}(undef, ndof, nperseg, nblocks)
@@ -154,12 +80,10 @@ function analyse(problem::PipeSPODProblem, velocity::AbstractArray{<:Number,3}, 
         @views spectra[:, :, b] .= block
     end
 
-    # Convert FFT bin order to signed angular frequencies ω_k. The normalisation
-    # includes the window energy, number of blocks and conversion from Hz to rad/s.
+    # Convert FFT bin order to signed angular frequencies.
     bins = [j <= (nperseg-1)÷2 ? j : j-nperseg for j in 0:nperseg-1]
     order = sortperm(bins)
     omega = (2π/(nperseg*dt)) .* bins[order]
-    # Square roots of the quadrature weights, repeated across all nc components.
     rootweights = sqrt.(repeat(problem.weights, nc))
     pos_idx = findall(>(0), rootweights)
     zero_idx = findall(iszero, rootweights)
