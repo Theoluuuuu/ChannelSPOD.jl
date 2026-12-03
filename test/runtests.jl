@@ -1,8 +1,8 @@
-using Test, LinearAlgebra, Random, ChannelSPOD
+using Test, LinearAlgebra, Random, ChebUtils, ChannelSPOD
 
 @testset "Channel SPOD" begin
     Ny=9; L=32; Nt=4L; dt=0.1
-    p=SPODProblem(Ny); y=cospi.((0:Ny-1)/(Ny-1))
+    p=SPODProblem(chebws(Ny) ./ 2); y=cospi.((0:Ny-1)/(Ny-1))
     q=1 .- y.^2; q ./= sqrt(sum(p.weights.*abs2.(q)))
     ω=2π*3/(L*dt)
     data=zeros(ComplexF64,Ny,3,Nt)
@@ -35,11 +35,10 @@ using Test, LinearAlgebra, Random, ChannelSPOD
     @test_throws ArgumentError analyse(p,data,dt;nperseg=L,noverlap=L)
     @test_throws DimensionMismatch analyse(p,data[1:end-1,:,:],dt;nperseg=L)
     @test_throws DimensionMismatch analyse(p,data[:,1:0,:],dt;nperseg=L)
-    @test PipeSPODProblem === SPODProblem
 end
 
 @testset "Full energy spectrum without mode storage" begin
-    p = SPODProblem(5)
+    p = SPODProblem(chebws(5) ./ 2)
     # Multiple independent temporal signals ensure discarded eigenvalues carry energy.
     data = reshape(sin.(1:5*3*128) .+ cos.(sqrt(2) .* (1:5*3*128).^2), 5, 3, 128)
     full = analyse(p, data, 0.1; nperseg=32, nmodes=7)
@@ -55,7 +54,7 @@ end
 end
 
 @testset "Frequency callback and input views" begin
-    p = SPODProblem(5)
+    p = SPODProblem(chebws(5) ./ 2)
     backing = reshape(complex.(sin.(1:5*3*2*128)), 5, 3, 2, 128)
     data = view(backing, :, :, 1, :)
     saved = copy(backing)
@@ -80,7 +79,7 @@ midpoint(Nr) = (r = ((1:Nr) .- 0.5) ./ Nr; (r, r ./ Nr))
 @testset "Pipe: travelling mode convention in the r dr norm" begin
     Nr=16; L=32; Nt=4L; dt=0.1
     r, ws = midpoint(Nr)
-    p=PipeSPODProblem(ws); W=Diagonal(repeat(ws,3))
+    p=SPODProblem(ws); W=Diagonal(repeat(ws,3))
     @test p.weights == ws
     # A k_θ = 1 profile, regular at the axis and no-slip at the wall, of unit ∫ |u|² r dr.
     phi=[1 .- r.^2; im .* (1 .- r.^2); r .* (1 .- r.^2)]
@@ -111,7 +110,7 @@ end
 @testset "Pipe: uncorrelated structures are separated in the r dr norm" begin
     Nr=16; L=32; B=4; Nt=B*L; dt=0.1
     r, ws = midpoint(Nr)
-    p=PipeSPODProblem(ws); W=Diagonal(repeat(ws,3))
+    p=SPODProblem(ws); W=Diagonal(repeat(ws,3))
     # Two k_θ = 1 structures, orthonormal in ∫ uᴴv r dr but not in the plain
     # Euclidean product, so only the r dr weights can return both as SPOD modes.
     phi1=[1 .- r.^2; im .* (1 .- r.^2); r .* (1 .- r.^2)]
@@ -146,7 +145,7 @@ end
 @testset "Pipe: response to white forcing gives resolvent gains and response modes" begin
     Nr=8; L=8; dt=0.1
     r, ws = midpoint(Nr)
-    p=PipeSPODProblem(ws); W=Diagonal(repeat(ws,3))
+    p=SPODProblem(ws); W=Diagonal(repeat(ws,3))
     # H stands for the pipe resolvent at one (k_θ, k_z, ω): a non-normal operator
     # whose gains and response modes are those of its SVD in the r dr norm, as in
     # Resolvent.jl's svd(H, ws, M): W^{1/2} H W^{-1/2} = U Σ V^H, ψ = W^{-1/2} U.
@@ -190,7 +189,7 @@ end
 @testset "Pipe: mean profile removal and energy budget at (k_θ, k_z) = (0, 0)" begin
     Nr=16; L=32; Nt=8L; dt=0.1
     r, ws = midpoint(Nr)
-    p=PipeSPODProblem(ws); W=Diagonal(repeat(ws,3))
+    p=SPODProblem(ws); W=Diagonal(repeat(ws,3))
     # Hagen–Poiseuille profile U = 2(1 - r²) e_z in bulk units, plus a real axial
     # and swirl fluctuation with an integer number of periods over the record.
     U=[zeros(Nr); zeros(Nr); 2 .* (1 .- r.^2)]
@@ -227,7 +226,7 @@ end
 @testset "Pipe: flexible component counts, single-point and zero-weight nodes" begin
     Nr=12; L=32; Nt=4L; dt=0.1
     r, ws = midpoint(Nr)
-    p = PipeSPODProblem(ws)
+    p = SPODProblem(ws)
     ω = 2π*3/(L*dt); Δω = 2π/(L*dt)
 
     # Single-component (Nr, 1, Nt)
@@ -250,8 +249,8 @@ end
     @test r2c.energies[1, peak] * Δω ≈ 1
     @test r2c.energies[2, peak] < 1e-20
 
-    # Single-point scalar series (1, 1, Nt) (e.g. centreline) with PipeSPODProblem([1.0])
-    p1 = PipeSPODProblem([1.0])
+    # Single-point scalar series (1, 1, Nt) (e.g. centreline) with SPODProblem([1.0])
+    p1 = SPODProblem([1.0])
     sig = reshape([2.0 * exp(-im*ω*(t-1)*dt) for t in 1:Nt], 1, 1, Nt)
     r1d = analyse(p1, sig, dt; nperseg=L, noverlap=0, window=ones(L), demean=false)
     @test size(r1d.energies) == (1, L)
@@ -265,7 +264,7 @@ end
     # Grid containing a zero-weight node (e.g. axis r = 0 where r dr = 0)
     r0 = [0.0; r]
     ws0 = [0.0; ws]
-    p0 = PipeSPODProblem(ws0)
+    p0 = SPODProblem(ws0)
     phi0 = 1 .- r0.^2
     phi0 ./= sqrt(sum(ws0 .* abs2.(phi0)))   # unit norm in W; phi0[1] != 0 despite ws0[1] == 0
     u0 = reshape([phi0[i] * exp(-im*ω*(t-1)*dt) for i in 1:length(r0), t in 1:Nt], length(r0), 1, Nt)
@@ -280,12 +279,12 @@ end
 end
 
 @testset "Pipe: invalid inputs" begin
-    @test_throws ArgumentError PipeSPODProblem(Float64[])
-    @test_throws ArgumentError PipeSPODProblem([0.0])
-    @test_throws ArgumentError PipeSPODProblem([0.0, 0.0])
-    @test_throws ArgumentError PipeSPODProblem([0.5, -0.1])
-    @test_throws ArgumentError PipeSPODProblem([0.5, NaN])
-    p=PipeSPODProblem(midpoint(8)[2]); data=zeros(8,3,64)
+    @test_throws ArgumentError SPODProblem(Float64[])
+    @test_throws ArgumentError SPODProblem([0.0])
+    @test_throws ArgumentError SPODProblem([0.0, 0.0])
+    @test_throws ArgumentError SPODProblem([0.5, -0.1])
+    @test_throws ArgumentError SPODProblem([0.5, NaN])
+    p=SPODProblem(midpoint(8)[2]); data=zeros(8,3,64)
     @test_throws DimensionMismatch analyse(p,data[1:end-1,:,:],0.1;nperseg=16)
     @test_throws DimensionMismatch analyse(p,data[:,1:0,:],0.1;nperseg=16)
     @test_throws DimensionMismatch analyse(p,zeros(1,1,64),0.1;nperseg=16)

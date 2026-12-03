@@ -1,8 +1,8 @@
 module ChannelSPOD
 
-using LinearAlgebra, FFTW, ChebUtils
+using LinearAlgebra, FFTW
 
-export SPODProblem, PipeSPODProblem, analyse
+export SPODProblem, analyse
 
 include("spod.jl")
 

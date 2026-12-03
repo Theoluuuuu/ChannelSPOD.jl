@@ -1,18 +1,16 @@
 """
-    SPODProblem(Ny::Integer)
     SPODProblem(weights::AbstractVector{<:Real})
 
 Define the weighted velocity inner product `⟨u,v⟩ = uᴴWv`, repeated across
-velocity components, for nodal profiles on a 1D wall-normal or radial grid.
+velocity components, from user-supplied non-negative quadrature `weights`
+(with at least one positive entry) on a 1D wall-normal or radial grid.
 
-- `SPODProblem(Ny)` uses Clenshaw–Curtis weights `chebws(Ny) ./ 2` on `Ny`
-  Chebyshev–Lobatto points from +1 to -1, approximating
-  `(1/2)∫₋₁¹ u(y)ᴴv(y) dy`.
-- `SPODProblem(weights)` accepts user-supplied non-negative quadrature weights
-  (with at least one positive entry), e.g. `∫₀¹ f(r) r dr` weights for pipe
-  flow or `[1.0]` for a single-point scalar series.
-
-`PipeSPODProblem` is an alias for `SPODProblem`.
+Examples:
+- Channel flow on `Ny` Chebyshev–Lobatto points: `SPODProblem(chebws(Ny) ./ 2)`
+  approximates `(1/2)∫₋₁¹ u(y)ᴴv(y) dy`.
+- Pipe flow on a radial grid: `SPODProblem(ws)` with `∫₀¹ f(r) r dr` weights
+  approximates `∫₀¹ u(r)ᴴv(r) r dr`.
+- Single-point scalar series (e.g. pipe centreline): `SPODProblem([1.0])`.
 """
 struct SPODProblem
     # Scalar-profile quadrature weights; repeated across components during analysis.
@@ -25,14 +23,7 @@ struct SPODProblem
         any(>(0), weights) || throw(ArgumentError("at least one weight must be positive"))
         return new(Float64.(weights))
     end
-
-    function SPODProblem(Ny::Integer)
-        Ny >= 2 || throw(ArgumentError("at least two wall-normal points are required"))
-        return new(chebws(Int(Ny)) ./ 2)
-    end
 end
-
-const PipeSPODProblem = SPODProblem
 
 raw"""
     analyse(problem::SPODProblem, velocity, dt; nperseg, noverlap=nperseg÷2,

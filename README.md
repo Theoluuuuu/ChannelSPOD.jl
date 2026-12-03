@@ -20,19 +20,18 @@ frequency, following the SPOD framework of
 
 ## Installation
 
-Requires Julia 1.12 or newer. The packages are installed directly from GitHub:
+Requires Julia 1.12 or newer. Install directly from GitHub:
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/Davide-Lasagna-s-Lab/ChebUtils.jl")
-Pkg.add(url="https://github.com/Davide-Lasagna-s-Lab/ChannelSPOD.jl")
+Pkg.add(url="https://github.com/Theoluuuuu/ChannelSPOD.jl", rev="pipe")
 ```
 
-Dependencies are [ChebUtils.jl](https://github.com/Davide-Lasagna-s-Lab/ChebUtils.jl)
-for wall-normal quadrature, [FFTW.jl](https://github.com/JuliaMath/FFTW.jl) for
-temporal transforms, and Julia's `LinearAlgebra` standard library for the SVD.
-DNS profiles may come from [ChannelFlow.jl](https://github.com/Davide-Lasagna-s-Lab/ChannelFlow.jl),
-but ChannelFlow is not a dependency.
+Runtime dependencies are [FFTW.jl](https://github.com/JuliaMath/FFTW.jl) for
+temporal transforms and Julia's `LinearAlgebra` standard library for the SVD.
+Quadrature weights are supplied by the caller (e.g. from
+[ChebUtils.jl](https://github.com/Davide-Lasagna-s-Lab/ChebUtils.jl) for
+channel flow, or openpipeflow's `intrdr` / `FDGrids.jl` for pipe flow).
 
 ## Interface
 
@@ -42,17 +41,18 @@ import ChannelSPOD
 # One synthetic spatial Fourier coefficient, sampled at Lobatto nodes.
 Ny, Nt, dt = 33, 1024, 0.1
 y = cospi.((0:Ny-1) ./ (Ny-1))
+ws = chebws(Ny) ./ 2   # e.g. Clenshaw–Curtis weights from ChebUtils.jl
 velocity_history = zeros(ComplexF64, Ny, 3, Nt)
 for n in 1:Nt
     velocity_history[:, 1, n] .= (1 .- y.^2) .* exp(-im * 0.5 * (n-1) * dt)
 end
 
-problem = ChannelSPOD.SPODProblem(Ny)
+problem = ChannelSPOD.SPODProblem(ws)
 result = ChannelSPOD.analyse(problem, velocity_history, dt;
                             nperseg=256, nmodes=3)
 result.omega       # sorted, signed angular frequencies
-result.energies    # min(3Ny, nblocks) × nperseg: all spectral energy densities
-result.modes       # Ny × 3 × nmodes × nperseg
+result.energies    # min(nc*N, nblocks) × nperseg: all spectral energy densities
+result.modes       # N × nc × nmodes × nperseg
 result.nblocks
 ```
 
@@ -147,9 +147,8 @@ when analysing large archives.
 
 ## Pipe flow
 
-`SPODProblem(ws)` directly accepts user-supplied quadrature weights (with
-`PipeSPODProblem` exported as an alias for `SPODProblem`), applying the same
-Welch estimator and `analyse` method (`src/spod.jl`) to pipe flow:
+`SPODProblem(ws)` directly accepts user-supplied quadrature weights, applying
+the same Welch estimator and `analyse` method (`src/spod.jl`) to pipe flow:
 
 ```julia
 import ChannelSPOD
