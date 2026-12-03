@@ -157,14 +157,17 @@ problem = ChannelSPOD.PipeSPODProblem(ws)   # weights of ∫ f r dr on the radia
 result = ChannelSPOD.analyse(problem, velocity_history, dt; nperseg=256)
 ```
 
-`velocity_history` has shape `(Nr,3,Nt)`: the complex Fourier coefficients of
-one `(k_θ,k_z)` pair with components `(u_r,u_θ,u_z)` on the radial grid of the
-data, such as that of the DNS, and `ws` are the positive weights of `∫ f r dr`
-on that grid (openpipeflow's `intrdr` on the DNS grid), so
+`velocity_history` has shape `(Nr, nc, Nt)` for any `nc >= 1` (for full pipe
+flow, `nc = 3` with `(u_r, u_θ, u_z)` of one `(k_θ, k_z)` pair), `(Nr, Nt)` for
+a single component (returning `modes` of shape `(Nr, nr, nperseg)`), or `(Nt,)`
+for a single-point scalar series (`PipeSPODProblem([1.0])`, returning `modes` of
+shape `(nr, nperseg)`). `ws` are non-negative quadrature weights with at least
+one positive entry (openpipeflow's `intrdr` on the DNS grid; zero-weight axis
+nodes are also supported via the snapshot reconstruction formula), so
 
 $$
 \|u\|_W^2=\int_0^1\left(|u_r|^2+|u_\theta|^2+|u_z|^2\right)r\,dr\approx u^*Wu,
-\qquad W=\mathrm{diag}(w_s,w_s,w_s),
+\qquad W=\mathrm{diag}(w_s,\dots,w_s),
 $$
 
 without the factor 2 of an area average. This is the norm of the pipe
