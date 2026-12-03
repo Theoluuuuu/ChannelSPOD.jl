@@ -222,47 +222,41 @@ end
     @test budget_total > 10*budget_fluctuation
 end
 
-@testset "Pipe: flexible component counts, 2D/1D inputs and zero-weight nodes" begin
+@testset "Pipe: flexible component counts, single-point and zero-weight nodes" begin
     Nr=12; L=32; Nt=4L; dt=0.1
     r, ws = midpoint(Nr)
     p = PipeSPODProblem(ws)
     ω = 2π*3/(L*dt); Δω = 2π/(L*dt)
 
-    # Single-component 2D (Nr, Nt) matches 3D (Nr, 1, Nt)
+    # Single-component (Nr, 1, Nt)
     phi = 1 .- r.^2
     phi ./= sqrt(sum(ws .* abs2.(phi)))
-    u2d = [phi[i] * exp(-im*ω*(t-1)*dt) for i in 1:Nr, t in 1:Nt]
-    u3d1 = reshape(u2d, Nr, 1, Nt)
-    r2d = analyse(p, u2d, dt; nperseg=L, noverlap=0, window=ones(L), demean=false)
-    r3d1 = analyse(p, u3d1, dt; nperseg=L, noverlap=0, window=ones(L), demean=false)
-    @test r2d.omega == r3d1.omega
-    @test r2d.energies ≈ r3d1.energies
-    @test size(r2d.modes) == (Nr, 3, L)
-    @test size(r3d1.modes) == (Nr, 1, 3, L)
-    @test r2d.modes ≈ dropdims(r3d1.modes; dims=2)
-    peak = argmax(r2d.energies[1, :])
-    @test r2d.omega[peak] ≈ ω
-    @test r2d.energies[1, peak] * Δω ≈ 1
-    @test abs(dot(phi, ws .* r2d.modes[:, 1, peak])) ≈ 1
+    u1c = reshape([phi[i] * exp(-im*ω*(t-1)*dt) for i in 1:Nr, t in 1:Nt], Nr, 1, Nt)
+    r1c = analyse(p, u1c, dt; nperseg=L, noverlap=0, window=ones(L), demean=false)
+    @test size(r1c.modes) == (Nr, 1, 3, L)
+    peak = argmax(r1c.energies[1, :])
+    @test r1c.omega[peak] ≈ ω
+    @test r1c.energies[1, peak] * Δω ≈ 1
+    @test abs(dot(phi, ws .* r1c.modes[:, 1, 1, peak])) ≈ 1
 
     # Arbitrary multi-component count (e.g. nc = 2)
     u2c = zeros(ComplexF64, Nr, 2, Nt)
-    u2c[:, 1, :] .= u2d ./ sqrt(2)
-    u2c[:, 2, :] .= im .* u2d ./ sqrt(2)
+    u2c[:, 1, :] .= u1c[:, 1, :] ./ sqrt(2)
+    u2c[:, 2, :] .= im .* u1c[:, 1, :] ./ sqrt(2)
     r2c = analyse(p, u2c, dt; nperseg=L, noverlap=0, window=ones(L), demean=false)
     @test size(r2c.modes) == (Nr, 2, 3, L)
     @test r2c.energies[1, peak] * Δω ≈ 1
     @test r2c.energies[2, peak] < 1e-20
 
-    # Single-point 1D scalar series (e.g. centreline) with PipeSPODProblem([1.0])
+    # Single-point scalar series (1, 1, Nt) (e.g. centreline) with PipeSPODProblem([1.0])
     p1 = PipeSPODProblem([1.0])
-    sig = [2.0 * exp(-im*ω*(t-1)*dt) for t in 1:Nt]
+    sig = reshape([2.0 * exp(-im*ω*(t-1)*dt) for t in 1:Nt], 1, 1, Nt)
     r1d = analyse(p1, sig, dt; nperseg=L, noverlap=0, window=ones(L), demean=false)
     @test size(r1d.energies) == (1, L)
-    @test size(r1d.modes) == (1, L)
+    @test size(r1d.modes) == (1, 1, 1, L)
     @test r1d.omega[argmax(r1d.energies[1, :])] ≈ ω
     @test r1d.energies[1, argmax(r1d.energies[1, :])] * Δω ≈ 4.0
-    @test abs(r1d.modes[1, argmax(r1d.energies[1, :])]) ≈ 1.0
+    @test abs(r1d.modes[1, 1, 1, argmax(r1d.energies[1, :])]) ≈ 1.0
     r1d_nomodes = analyse(p1, sig, dt; nperseg=L, compute_modes=false)
     @test r1d_nomodes.modes === nothing
 
@@ -272,15 +266,15 @@ end
     p0 = PipeSPODProblem(ws0)
     phi0 = 1 .- r0.^2
     phi0 ./= sqrt(sum(ws0 .* abs2.(phi0)))   # unit norm in W; phi0[1] != 0 despite ws0[1] == 0
-    u0 = [phi0[i] * exp(-im*ω*(t-1)*dt) for i in 1:length(r0), t in 1:Nt]
+    u0 = reshape([phi0[i] * exp(-im*ω*(t-1)*dt) for i in 1:length(r0), t in 1:Nt], length(r0), 1, Nt)
     r0_res = analyse(p0, u0, dt; nperseg=L, noverlap=0, nmodes=2, window=ones(L), demean=false)
     @test all(isfinite, r0_res.modes)
     @test r0_res.energies[1, peak] * Δω ≈ 1
     # Check exact physical mode reconstruction at the zero-weight axis node (up to global phase)
-    phase = dot(phi0, ws0 .* r0_res.modes[:, 1, peak])
+    phase = dot(phi0, ws0 .* r0_res.modes[:, 1, 1, peak])
     @test abs(phase) ≈ 1
-    @test r0_res.modes[1, 1, peak] / phase ≈ phi0[1]
-    @test r0_res.modes[1, 2, peak] == 0
+    @test r0_res.modes[1, 1, 1, peak] / phase ≈ phi0[1]
+    @test r0_res.modes[1, 1, 2, peak] == 0
 end
 
 @testset "Pipe: invalid inputs" begin
@@ -292,7 +286,7 @@ end
     p=PipeSPODProblem(midpoint(8)[2]); data=zeros(8,3,64)
     @test_throws DimensionMismatch analyse(p,data[1:end-1,:,:],0.1;nperseg=16)
     @test_throws DimensionMismatch analyse(p,data[:,1:0,:],0.1;nperseg=16)
-    @test_throws DimensionMismatch analyse(p,zeros(64),0.1;nperseg=16)
+    @test_throws DimensionMismatch analyse(p,zeros(1,1,64),0.1;nperseg=16)
     @test_throws ArgumentError analyse(p,data,0.1;nperseg=16,noverlap=0,nmodes=5)
     @test_throws ArgumentError analyse(p,data,0;nperseg=16)
 end

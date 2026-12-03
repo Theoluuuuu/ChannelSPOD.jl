@@ -168,9 +168,10 @@ $$
 
 without the factor 2 of an area average. More generally, `ws` may contain any
 non-negative weights (at least one positive, including single-point or
-zero-weight axis nodes), and `velocity_history` may have shape `(Nr, nc, Nt)`
-for any `nc >= 1`, `(Nr, Nt)` for a single component, or `(Nt,)` when `Nr == 1`.
-Returned `modes` drop the absent spatial or component axes accordingly.
+zero-weight axis nodes), and `velocity_history` has shape `(Nr, nc, Nt)` for
+any `nc >= 1` (e.g. `(Nr, 1, Nt)` for a single component, or `(1, 1, Nt)` for a
+single-point scalar series). Returned `modes` always have shape
+`(Nr, nc, nr, nperseg)` (or `nothing` when `compute_modes=false`).
 
 The Fourier convention is `exp(im*(k_θ*θ + α*k_z*z - ω*t))`. Interpolation
 between radial grids is outside this package.

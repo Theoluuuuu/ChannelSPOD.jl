@@ -91,11 +91,21 @@ function analyse(problem::SPODProblem, velocity::AbstractArray{<:Number,3}, dt::
                  nperseg::Integer, noverlap::Integer=nperseg÷2,
                  nmodes::Union{Nothing,Integer}=nothing, compute_modes::Bool=true,
                  demean::Bool=true, window=nothing, frequency_callback=nothing)
-
-    # Validate shape, sample spacing and Welch settings before allocating work.
-    Ny, nc, Nt = size(velocity)
+    Ny, nc, _ = size(velocity)
     Ny == length(problem.weights) && nc == 3 ||
         throw(DimensionMismatch("velocity must have shape (Ny, 3, Nt)"))
+    return _analyse(problem.weights, velocity, dt;
+                    nperseg, noverlap, nmodes, compute_modes, demean, window, frequency_callback)
+end
+
+# Shared Welch-SVD core used by both `SPODProblem` and `PipeSPODProblem`.
+function _analyse(weights::Vector{Float64}, velocity::AbstractArray{<:Number,3}, dt::Real;
+                  nperseg::Integer, noverlap::Integer=nperseg÷2,
+                  nmodes::Union{Nothing,Integer}=nothing, compute_modes::Bool=true,
+                  demean::Bool=true, window=nothing, frequency_callback=nothing)
+
+    # Validate sample spacing and Welch settings before allocating work.
+    N, nc, Nt = size(velocity)
     isfinite(dt) && dt > 0 || throw(ArgumentError("dt must be finite and positive"))
     2 <= nperseg <= Nt || throw(ArgumentError("require 2 ≤ nperseg ≤ Nt"))
     0 <= noverlap < nperseg || throw(ArgumentError("invalid overlap"))
@@ -106,14 +116,15 @@ function analyse(problem::SPODProblem, velocity::AbstractArray{<:Number,3}, dt::
         throw(ArgumentError("window must be finite, nonzero and have length nperseg"))
     starts = 1:(nperseg-noverlap):(Nt-nperseg+1)
     nblocks = length(starts)
-    rankmax = min(3Ny, nblocks)
+    ndof = nc * N
+    rankmax = min(ndof, nblocks)
     nr = !compute_modes || isnothing(nmodes) ? min(3, rankmax) : nmodes
-    1 <= nr <= rankmax || throw(ArgumentError("nmodes must lie in 1:min(3Ny, nblocks)"))
+    1 <= nr <= rankmax || throw(ArgumentError("nmodes must lie in 1:$rankmax"))
 
     # View the input as spatial rows and temporal columns, without copying it.
     # Demeaning is fused with windowing below; only the mean profile is stored.
-    data = reshape(velocity, 3Ny, Nt)
-    meanprofile = zeros(ComplexF64, 3Ny)
+    data = reshape(velocity, ndof, Nt)
+    meanprofile = zeros(ComplexF64, ndof)
     if demean
         for t in axes(data, 2)
             @views meanprofile .+= data[:, t]
@@ -122,11 +133,10 @@ function analyse(problem::SPODProblem, velocity::AbstractArray{<:Number,3}, dt::
     end
 
     # Reuse one contiguous block and one in-place FFT plan for all realisations.
-    # The full transform ensemble is retained so each frequency can later access
-    # every block. This is the main remaining memory cost, O(3Ny * L * B).
-    block = Matrix{ComplexF64}(undef, 3Ny, nperseg)
+    # The full transform ensemble is retained, O(ndof * L * B).
+    block = Matrix{ComplexF64}(undef, ndof, nperseg)
     plan = plan_bfft!(block, 2; flags=FFTW.ESTIMATE)
-    spectra = Array{ComplexF64}(undef, 3Ny, nperseg, nblocks)
+    spectra = Array{ComplexF64}(undef, ndof, nperseg, nblocks)
 
     for (b, start) in enumerate(starts)
         @views block .= (data[:, start:start+nperseg-1] .- meanprofile) .* transpose(win)
@@ -139,17 +149,17 @@ function analyse(problem::SPODProblem, velocity::AbstractArray{<:Number,3}, dt::
     bins = [j <= (nperseg-1)÷2 ? j : j-nperseg for j in 0:nperseg-1]
     order = sortperm(bins)
     omega = (2π/(nperseg*dt)) .* bins[order]
-    rootweights = sqrt.(repeat(problem.weights, 3))
+    rootweights = sqrt.(repeat(weights, nc))
+    pos_idx = findall(>(0), rootweights)
+    zero_idx = findall(iszero, rootweights)
     scale = sqrt(dt/(2π*sum(abs2, win)*nblocks))
 
     energies = Matrix{Float64}(undef, rankmax, nperseg)
-    modes = compute_modes ? Array{ComplexF64}(undef, Ny, 3, nr, nperseg) : nothing
-    weighted = Matrix{ComplexF64}(undef, 3Ny, nblocks)
-    modecolumns = compute_modes ? reshape(modes, 3Ny, nr, nperseg) : nothing
+    modes = compute_modes ? Array{ComplexF64}(undef, N, nc, nr, nperseg) : nothing
+    weighted = Matrix{ComplexF64}(undef, ndof, nblocks)
+    modecolumns = compute_modes ? reshape(modes, ndof, nr, nperseg) : nothing
 
     # Refill one contiguous matrix before each destructive LAPACK factorisation.
-    # Views avoid copying slices of spectra or the returned singular vectors.
-    # LAPACK's Julia wrappers still allocate their outputs and internal workspace.
     for (j, k) in enumerate(order)
         @views @. weighted = rootweights * spectra[:, k, :] * scale
 
@@ -159,7 +169,20 @@ function analyse(problem::SPODProblem, velocity::AbstractArray{<:Number,3}, dt::
         if compute_modes
             F = svd!(weighted)
             @views energies[:, j] .= abs2.(F.S)
-            @views modecolumns[:, :, j] .= F.U[:, 1:nr] ./ rootweights
+            if isempty(zero_idx)
+                @views modecolumns[:, :, j] .= F.U[:, 1:nr] ./ rootweights
+            else
+                @views modecolumns[pos_idx, :, j] .= F.U[pos_idx, 1:nr] ./ rootweights[pos_idx]
+                s_tol = eps(Float64) * F.S[1]
+                for m in 1:nr
+                    if F.S[m] > s_tol
+                        @views mul!(modecolumns[zero_idx, m, j], spectra[zero_idx, k, :], F.V[:, m],
+                                    scale / F.S[m], 0.0)
+                    else
+                        @views modecolumns[zero_idx, m, j] .= 0
+                    end
+                end
+            end
         else
             # Energy-only analysis never constructs singular vectors or modes.
             @views energies[:, j] .= abs2.(svdvals!(weighted))
