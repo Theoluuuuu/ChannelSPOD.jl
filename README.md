@@ -183,7 +183,7 @@ data, odd segment lengths and invalid dimensions/settings.
 
 The pipe tests, on a midpoint radial grid with its `∫ f r dr` weights, check that
 
-- a `k_θ = 1` mode `exp(i(k_θθ + αk_z z - ωt))` peaks at `+ω` with its
+- a `k_θ = 1` mode `exp(i(k_θ θ + αk_z z - ωt))` peaks at `+ω` with its
   `∫ |u|² r dr` as energy, under rectangular and Hann windows;
 - two structures orthonormal in `∫ r dr` but not in the Euclidean product,
   uncorrelated across blocks, come back as the first two modes with their

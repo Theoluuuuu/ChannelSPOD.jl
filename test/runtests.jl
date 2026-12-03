@@ -89,7 +89,7 @@ midpoint(Nr) = (r = ((1:Nr) .- 0.5) ./ Nr; (r, r ./ Nr))
         data[:,:,t]=reshape(phi.*exp(-im*ω*(t-1)*dt), Nr, 3)
     end
     saved=copy(data)
-    # exp(i(k_θθ + αk_z z - ωt)) must appear at +ω, the report's ω_k.
+    # exp(i(k_θ θ + αk_z z - ωt)) must appear at +ω, the report's ω_k.
     res=analyse(p,data,dt;nperseg=L,noverlap=0,window=ones(L),demean=false)
     @test data==saved
     peak=argmax(res.energies[1,:]); @test res.omega[peak] ≈ ω

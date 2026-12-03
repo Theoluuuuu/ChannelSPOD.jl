@@ -1,7 +1,7 @@
 """
     PipeSPODProblem(weights)
 
-Define a weighted velocity inner product `⟨u,v⟩ = uᴴWu` on `Nr = length(weights)`
+Define a weighted velocity inner product `⟨u,v⟩ = uᴴWv` on `Nr = length(weights)`
 radial points, repeated across components. For pipe flow, `weights` are the
 non-negative quadrature weights of `∫₀¹ f(r) r dr` (with at least one positive
 entry). The input profiles are nodal values.
