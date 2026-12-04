@@ -223,7 +223,7 @@ end
     @test budget_total > 10*budget_fluctuation
 end
 
-@testset "Pipe: flexible component counts, single-point and zero-weight nodes" begin
+@testset "Pipe: flexible component counts and single-point series" begin
     Nr=12; L=32; Nt=4L; dt=0.1
     r, ws = midpoint(Nr)
     p = SPODProblem(ws)
@@ -260,28 +260,12 @@ end
     @test abs(r1d.modes[1, 1, 1, argmax(r1d.energies[1, :])]) ≈ 1.0
     r1d_nomodes = analyse(p1, sig, dt; nperseg=L, compute_modes=false)
     @test r1d_nomodes.modes === nothing
-
-    # Grid containing a zero-weight node (e.g. axis r = 0 where r dr = 0)
-    r0 = [0.0; r]
-    ws0 = [0.0; ws]
-    p0 = SPODProblem(ws0)
-    phi0 = 1 .- r0.^2
-    phi0 ./= sqrt(sum(ws0 .* abs2.(phi0)))   # unit norm in W; phi0[1] != 0 despite ws0[1] == 0
-    u0 = reshape([phi0[i] * exp(-im*ω*(t-1)*dt) for i in 1:length(r0), t in 1:Nt], length(r0), 1, Nt)
-    r0_res = analyse(p0, u0, dt; nperseg=L, noverlap=0, nmodes=2, window=ones(L), demean=false)
-    @test all(isfinite, r0_res.modes)
-    @test r0_res.energies[1, peak] * Δω ≈ 1
-    # Check exact physical mode reconstruction at the zero-weight axis node (up to global phase)
-    phase = dot(phi0, ws0 .* r0_res.modes[:, 1, 1, peak])
-    @test abs(phase) ≈ 1
-    @test r0_res.modes[1, 1, 1, peak] / phase ≈ phi0[1]
-    @test r0_res.modes[1, 1, 2, peak] == 0
 end
 
 @testset "Pipe: invalid inputs" begin
     @test_throws ArgumentError SPODProblem(Float64[])
     @test_throws ArgumentError SPODProblem([0.0])
-    @test_throws ArgumentError SPODProblem([0.0, 0.0])
+    @test_throws ArgumentError SPODProblem([0.0, 1.0])
     @test_throws ArgumentError SPODProblem([0.5, -0.1])
     @test_throws ArgumentError SPODProblem([0.5, NaN])
     p=SPODProblem(midpoint(8)[2]); data=zeros(8,3,64)

@@ -2,9 +2,8 @@
     SPODProblem(weights)
 
 Define the weighted velocity inner product `⟨u,v⟩ = uᴴWv` on `N = length(weights)`
-grid points, repeated across velocity components. `weights` are non-negative
-quadrature weights (with at least one positive entry). Input profiles are
-nodal values.
+grid points, repeated across velocity components. `weights` are positive
+quadrature weights. Input profiles are nodal values.
 """
 struct SPODProblem
     # Scalar-profile quadrature weights; repeated across components during analysis.
@@ -12,9 +11,8 @@ struct SPODProblem
 
     function SPODProblem(weights::AbstractVector{<:Real})
         !isempty(weights) || throw(ArgumentError("weights must be non-empty"))
-        all(w -> isfinite(w) && w >= 0, weights) ||
-            throw(ArgumentError("weights must be finite and non-negative"))
-        any(>(0), weights) || throw(ArgumentError("at least one weight must be positive"))
+        all(w -> isfinite(w) && w > 0, weights) ||
+            throw(ArgumentError("weights must be finite and positive"))
         return new(Float64.(weights))
     end
 end
@@ -57,11 +55,10 @@ S_k = c Q_k Q_k^H,\qquad X_k=\sqrt{c}\,W^{1/2}Q_k.
 ```
 
 The thin SVD ``X_k=U_kΣ_kV_k^H`` gives energies ``λ_j=Σ_{jj}^2`` and velocity
-modes ``ψ_j=W^{-1/2}U_{k,j}`` (zero-weight nodes use right singular vectors
-when ``Σ_{jj} > 0``). Hence ``S_kWψ_j=λ_jψ_j`` and ``ψ_i^HWψ_j=δ_{ij}``.
-Energies are two-sided densities **per unit angular frequency**, without an
-additional kinetic-energy factor ``1/2`` or Fourier conjugacy multiplicity.
-With ``Δω=2π/(LΔt)``, Parseval's identity gives
+modes ``ψ_j=W^{-1/2}U_{k,j}``. Hence ``S_kWψ_j=λ_jψ_j`` and
+``ψ_i^HWψ_j=δ_{ij}``. Energies are two-sided densities **per unit angular
+frequency**, without an additional kinetic-energy factor ``1/2`` or Fourier
+conjugacy multiplicity. With ``Δω=2π/(LΔt)``, Parseval's identity gives
 
 ```math
 \sum_{k,j}λ_j(ω_k)Δω =
@@ -145,8 +142,6 @@ function analyse(problem::SPODProblem, velocity::AbstractArray{<:Number,3}, dt::
     order = sortperm(bins)
     omega = (2π/(nperseg*dt)) .* bins[order]
     rootweights = sqrt.(repeat(problem.weights, nc))
-    pos_idx = findall(>(0), rootweights)
-    zero_idx = findall(iszero, rootweights)
     scale = sqrt(dt/(2π*sum(abs2, win)*nblocks))
 
     energies = Matrix{Float64}(undef, rankmax, nperseg)
@@ -164,20 +159,7 @@ function analyse(problem::SPODProblem, velocity::AbstractArray{<:Number,3}, dt::
         if compute_modes
             F = svd!(weighted)
             @views energies[:, j] .= abs2.(F.S)
-            if isempty(zero_idx)
-                @views modecolumns[:, :, j] .= F.U[:, 1:nr] ./ rootweights
-            else
-                @views modecolumns[pos_idx, :, j] .= F.U[pos_idx, 1:nr] ./ rootweights[pos_idx]
-                s_tol = eps(Float64) * F.S[1]
-                for m in 1:nr
-                    if F.S[m] > s_tol
-                        @views mul!(modecolumns[zero_idx, m, j], spectra[zero_idx, k, :], F.V[:, m],
-                                    scale / F.S[m], 0.0)
-                    else
-                        @views modecolumns[zero_idx, m, j] .= 0
-                    end
-                end
-            end
+            @views modecolumns[:, :, j] .= F.U[:, 1:nr] ./ rootweights
         else
             # Energy-only analysis never constructs singular vectors or modes.
             @views energies[:, j] .= abs2.(svdvals!(weighted))
